@@ -8,4 +8,13 @@ vsc-extension-quickstart.md
 **/.eslintrc.json
 **/*.map
 **/*.ts
-!node_modules/@dbml/core/**
+out/test/**
+.claude/**
+.remember/**
+docs/**
+CLAUDE.md
+*.vsix
+dbml-preview@*
+npm
+vsce
+**/*.Zone.Identifier

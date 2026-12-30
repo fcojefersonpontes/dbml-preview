@@ -3,6 +3,7 @@ import { DBMLParser, DBMLSchema } from './parser';
 import { ERDRenderer, RenderOptions } from './renderer';
 import * as fs from 'fs';
 import * as path from 'path';
+import { escapeHtml, escapeRegExp, isSymlinkSync } from './core/security';
 
 export class ERDPreviewPanel {
   public static currentPanel: ERDPreviewPanel | undefined;
@@ -35,12 +36,14 @@ export class ERDPreviewPanel {
     this._update();
     this._panel.onDidDispose(() => this.dispose(), null, this._disposables);
     this._panel.webview.onDidReceiveMessage(async message => {
+      if (!message || typeof message.command !== 'string') return;
+      const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
       switch (message.command) {
         case 'refresh': this._loadSavedLayout(); this._update(); break;
-        case 'goToTable': this._goToTableInEditor(message.tableName, message.schema); break;
-        case 'goToColumn': this._goToColumnInEditor(message.tableName, message.columnName, message.schema); break;
+        case 'goToTable': this._goToTableInEditor(str(message.tableName), str(message.schema)); break;
+        case 'goToColumn': this._goToColumnInEditor(str(message.tableName), str(message.columnName), str(message.schema)); break;
         case 'saveLayout': await this._saveLayout(message.positions); break;
-        case 'exportSvg': await this._exportSvg(message.svgContent); break;
+        case 'exportSvg': await this._exportSvg(str(message.svgContent)); break;
       }
     }, null, this._disposables);
     vscode.window.onDidChangeActiveColorTheme(() => this._update(), null, this._disposables);
@@ -48,14 +51,20 @@ export class ERDPreviewPanel {
 
   private _getLayoutFilePath(): string | null {
     if (!this._document) return null;
-    return this._document.uri.fsPath.replace(/\.dbml$/, '.erd-layout.json');
+    const fsPath = this._document.uri.fsPath;
+    const layoutPath = fsPath.replace(/\.dbml$/i, '.erd-layout.json');
+    // If the name did not end in .dbml the replace is a no-op; refuse rather than write
+    // the layout JSON over the document itself (data loss).
+    if (layoutPath === fsPath) return null;
+    return layoutPath;
   }
 
   private _loadSavedLayout(): void {
     const layoutPath = this._getLayoutFilePath();
     if (!layoutPath) return;
     try {
-      if (fs.existsSync(layoutPath)) {
+      // Do not read through a planted symlink (V-03, CWE-59).
+      if (fs.existsSync(layoutPath) && !isSymlinkSync(layoutPath)) {
         const data = JSON.parse(fs.readFileSync(layoutPath, 'utf-8'));
         this._savedPositions = data.positions || null;
       }
@@ -66,13 +75,17 @@ export class ERDPreviewPanel {
     const layoutPath = this._getLayoutFilePath();
     if (!layoutPath) { vscode.window.showErrorMessage('Cannot save layout: no document open'); return; }
     try {
+      // Never follow a symlink at the destination (V-03, CWE-59): replace the link with a
+      // real file at the intended sibling path so the write can't land on an arbitrary target.
+      if (isSymlinkSync(layoutPath)) { fs.rmSync(layoutPath, { force: true }); }
       fs.writeFileSync(layoutPath, JSON.stringify({ version: 1, positions, savedAt: new Date().toISOString() }, null, 2));
       this._savedPositions = positions;
       vscode.window.showInformationMessage(`Layout saved to ${path.basename(layoutPath)}`);
     } catch (e: any) { vscode.window.showErrorMessage(`Failed to save layout: ${e.message}`); }
   }
 
-  private async _exportSvg(svgContent: string): Promise<void> {
+  private async _exportSvg(svgContent?: string): Promise<void> {
+    if (typeof svgContent !== 'string') { return; }
     const defaultName = this._document ? path.basename(this._document.fileName, '.dbml') + '.svg' : 'diagram.svg';
     try {
       const uri = await vscode.window.showSaveDialog({
@@ -92,10 +105,11 @@ export class ERDPreviewPanel {
     while (this._disposables.length) { const x = this._disposables.pop(); if (x) x.dispose(); }
   }
 
-  private async _goToTableInEditor(tableName: string, schema?: string) {
-    if (!this._document) return;
+  private async _goToTableInEditor(tableName?: string, schema?: string) {
+    if (!this._document || !tableName) return;
     const text = this._document.getText();
-    const searchName = schema ? `${schema}\\.${tableName}` : tableName;
+    // Escape values from the webview before building a RegExp (V-04, CWE-1333).
+    const searchName = schema ? `${escapeRegExp(schema)}\\.${escapeRegExp(tableName)}` : escapeRegExp(tableName);
     const match = text.match(new RegExp(`Table\\s+${searchName}\\s*`, 'i'));
     if (match?.index !== undefined) {
       const pos = this._document.positionAt(match.index);
@@ -104,13 +118,14 @@ export class ERDPreviewPanel {
     }
   }
 
-  private async _goToColumnInEditor(tableName: string, columnName: string, schema?: string) {
-    if (!this._document) return;
+  private async _goToColumnInEditor(tableName?: string, columnName?: string, schema?: string) {
+    if (!this._document || !tableName || !columnName) return;
     const text = this._document.getText();
-    const searchName = schema ? `${schema}\\.${tableName}` : tableName;
-    const tableMatch = text.match(new RegExp(`Table\\s+${searchName}\\s*(?:as\\s+\\w+)?\\s*(?:\\[[^\\]]*\\])?\\s*\\{([^}]*)\\}`, 'is'));
+    // Escape values from the webview; single negated class ([^{}]*) avoids ReDoS (V-04, CWE-1333).
+    const searchName = schema ? `${escapeRegExp(schema)}\\.${escapeRegExp(tableName)}` : escapeRegExp(tableName);
+    const tableMatch = text.match(new RegExp(`Table\\s+${searchName}[^{}]*\\{([^}]*)\\}`, 'is'));
     if (tableMatch?.index !== undefined) {
-      const colMatch = tableMatch[1].match(new RegExp(`^\\s*${columnName}\\s+`, 'm'));
+      const colMatch = tableMatch[1].match(new RegExp(`^\\s*${escapeRegExp(columnName)}\\s+`, 'm'));
       if (colMatch?.index !== undefined) {
         const idx = tableMatch.index + tableMatch[0].indexOf(tableMatch[1]) + colMatch.index;
         const pos = this._document.positionAt(idx);
@@ -185,10 +200,10 @@ export class ERDPreviewPanel {
       
       if (schemaName) {
         tableListHtml += `<div class="schema-group">
-          <div class="schema-header" data-schema="${schemaName}">
+          <div class="schema-header" data-schema="${escapeHtml(schemaName)}">
             <span class="schema-toggle">▼</span>
-            <span class="schema-dot" style="background:${schemaColor}"></span>
-            <span class="schema-name">${schemaName}</span>
+            <span class="schema-dot" style="background:${escapeHtml(schemaColor)}"></span>
+            <span class="schema-name">${escapeHtml(schemaName)}</span>
             <span class="schema-count">${tables.length}</span>
           </div>
           <div class="schema-tables">`;
@@ -197,13 +212,13 @@ export class ERDPreviewPanel {
       for (const t of tables) {
         const color = tableColorFromGroup.get(t.name) || t.color || t.headerColor || '#3498db';
         const relCount = schema.refs.filter(r => r.fromTable === t.name || r.toTable === t.name).length;
-        tableListHtml += `<div class="table-item" data-table="${t.name}" data-schema="${schemaName || ''}">
-          <span class="color-dot" style="background:${color}"></span>
+        tableListHtml += `<div class="table-item" data-table="${escapeHtml(t.name)}" data-schema="${escapeHtml(schemaName || '')}">
+          <span class="color-dot" style="background:${escapeHtml(color)}"></span>
           <div class="table-info">
-            <span class="table-name">${t.name}</span>
+            <span class="table-name">${escapeHtml(t.name)}</span>
             <span class="table-meta">${t.columns.length} cols · ${relCount} rels</span>
           </div>
-          <button class="focus-btn" data-table="${t.name}" title="Focus on this table">🎯</button>
+          <button class="focus-btn" data-table="${escapeHtml(t.name)}" title="Focus on this table">🎯</button>
         </div>`;
       }
       
@@ -213,10 +228,10 @@ export class ERDPreviewPanel {
     const refList = schema.refs.map(r => {
       const fc = r.fromRelation === '*' ? 'N' : '1';
       const tc = r.toRelation === '*' ? 'N' : '1';
-      return `<div class="ref-item" data-from="${r.fromTable}.${r.fromColumn}" data-to="${r.toTable}.${r.toColumn}">
-        <div class="ref-tables"><span class="ref-table">${r.fromTable}</span>
-        <span class="ref-card">${fc}:${tc}</span><span class="ref-table">${r.toTable}</span></div>
-        <div class="ref-cols"><span>${r.fromColumn}</span><span class="arr">→</span><span>${r.toColumn}</span></div>
+      return `<div class="ref-item" data-from="${escapeHtml(r.fromTable)}.${escapeHtml(r.fromColumn)}" data-to="${escapeHtml(r.toTable)}.${escapeHtml(r.toColumn)}">
+        <div class="ref-tables"><span class="ref-table">${escapeHtml(r.fromTable)}</span>
+        <span class="ref-card">${fc}:${tc}</span><span class="ref-table">${escapeHtml(r.toTable)}</span></div>
+        <div class="ref-cols"><span>${escapeHtml(r.fromColumn)}</span><span class="arr">→</span><span>${escapeHtml(r.toColumn)}</span></div>
       </div>`;
     }).join('');
 
@@ -225,9 +240,12 @@ export class ERDPreviewPanel {
       tables: g.tables.map(t => t.includes('.') ? t.split('.').pop()! : t),
       color: g.color || '#95a5a6'
     }));
-    const groupsData = JSON.stringify(normalizedGroups);
-    const savedPositionsData = JSON.stringify(this._savedPositions || {});
-    const schemaRefsData = JSON.stringify(schema.refs.map(r => ({ fromTable: r.fromTable, toTable: r.toTable })));
+    // JSON embedded inside <script>: neutralize a "</script>" breakout in any string value
+    // (e.g. a key from an attacker-supplied .erd-layout.json). CSP also blocks it; this is defense-in-depth.
+    const jsonForScript = (v: unknown) => JSON.stringify(v).replace(/</g, '\\u003c');
+    const groupsData = jsonForScript(normalizedGroups);
+    const savedPositionsData = jsonForScript(this._savedPositions || {});
+    const schemaRefsData = jsonForScript(schema.refs.map(r => ({ fromTable: r.fromTable, toTable: r.toTable })));
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -422,7 +440,7 @@ export class ERDPreviewPanel {
       const container = document.getElementById('canvasContainer');
       const tooltip = document.getElementById('tooltip');
       const saveStatus = document.getElementById('saveStatus');
-      const docName = '${docName}';
+      const docName = ${JSON.stringify(docName)};
       
       const groups = ${groupsData};
       const savedPositions = ${savedPositionsData};

@@ -1,4 +1,5 @@
 import { DBMLSchema, Table, Ref, TableGroup } from './parser';
+import { escapeHtml } from './core/security';
 
 export interface RenderOptions {
   defaultTableColor: string;
@@ -565,13 +566,14 @@ export class ERDRenderer {
     const padding = 25;
     const color = group.color || this.options.defaultGroupColor;
     
+    const safeColor = escapeHtml(color);
     return `
-    <g class="table-group" data-group="${group.name}" style="pointer-events: all;">
-      <rect x="${minX - padding}" y="${minY - padding - 30}" 
+    <g class="table-group" data-group="${escapeHtml(group.name)}" style="pointer-events: all;">
+      <rect x="${minX - padding}" y="${minY - padding - 30}"
             width="${maxX - minX + padding * 2}" height="${maxY - minY + padding * 2 + 30}"
-            fill="${color}15" stroke="${color}" stroke-width="2" stroke-dasharray="8,4" rx="12" ry="12"
+            fill="${safeColor}15" stroke="${safeColor}" stroke-width="2" stroke-dasharray="8,4" rx="12" ry="12"
             style="pointer-events: all; cursor: move;"/>
-      <text x="${minX - padding + 12}" y="${minY - padding - 10}" class="group-label" fill="${color}">${group.name}</text>
+      <text x="${minX - padding + 12}" y="${minY - padding - 10}" class="group-label" fill="${safeColor}">${escapeHtml(group.name)}</text>
     </g>`;
   }
 
@@ -586,19 +588,21 @@ export class ERDRenderer {
       }
     }
 
+    const safeColor = escapeHtml(color);
+    const safeTableName = escapeHtml(table.name);
     let svg = `
-    <g class="table draggable" data-table="${table.name}" transform="translate(0,0)">
+    <g class="table draggable" data-table="${safeTableName}" transform="translate(0,0)">
       <rect class="table-bg" x="${pos.x}" y="${pos.y}" width="${pos.width}" height="${pos.height}"
-            fill="var(--erd-table-bg)" stroke="${color}" stroke-width="2" rx="8" ry="8" filter="url(#shadow)"/>
-      
+            fill="var(--erd-table-bg)" stroke="${safeColor}" stroke-width="2" rx="8" ry="8" filter="url(#shadow)"/>
+
       <rect class="table-header-bg" x="${pos.x}" y="${pos.y}" width="${pos.width}" height="${this.headerHeight}"
-            fill="${color}" rx="8" ry="8"/>
-      <rect x="${pos.x}" y="${pos.y + this.headerHeight - 8}" width="${pos.width}" height="8" fill="${color}"/>
-      
+            fill="${safeColor}" rx="8" ry="8"/>
+      <rect x="${pos.x}" y="${pos.y + this.headerHeight - 8}" width="${pos.width}" height="8" fill="${safeColor}"/>
+
       <line x1="${pos.x}" y1="${pos.y + this.headerHeight}" x2="${pos.x + pos.width}" y2="${pos.y + this.headerHeight}"
-            stroke="${color}" stroke-width="1" opacity="0.5"/>
-      
-      <text x="${pos.x + pos.width / 2}" y="${pos.y + 24}" text-anchor="middle" class="table-header">${table.name}</text>
+            stroke="${safeColor}" stroke-width="1" opacity="0.5"/>
+
+      <text x="${pos.x + pos.width / 2}" y="${pos.y + 24}" text-anchor="middle" class="table-header">${safeTableName}</text>
 `;
 
     let y = pos.y + this.headerHeight + this.tablePadding;
@@ -615,7 +619,7 @@ export class ERDRenderer {
       }
       
       svg += `
-      <g class="column" data-table="${table.name}" data-column="${column.name}">`;
+      <g class="column" data-table="${safeTableName}" data-column="${escapeHtml(column.name)}">`;
       
       let iconOffset = pos.x + 10;
       
@@ -634,8 +638,8 @@ export class ERDRenderer {
       if (!isPK && !isFK) iconOffset += 4;
       
       svg += `
-        <text x="${iconOffset}" y="${y + 13}" class="column-name">${column.name}</text>
-        <text x="${pos.x + pos.width - 10}" y="${y + 13}" text-anchor="end" class="column-type">${column.type}</text>
+        <text x="${iconOffset}" y="${y + 13}" class="column-name">${escapeHtml(column.name)}</text>
+        <text x="${pos.x + pos.width - 10}" y="${y + 13}" text-anchor="end" class="column-type">${escapeHtml(column.type)}</text>
       </g>`;
       
       if (!isLast) {
@@ -721,8 +725,8 @@ export class ERDRenderer {
     const labelOffsetY = -12;
     
     return `
-    <g class="relationship" data-from="${ref.fromTable}.${ref.fromColumn}" data-to="${ref.toTable}.${ref.toColumn}"
-       data-from-table="${ref.fromTable}" data-to-table="${ref.toTable}">
+    <g class="relationship" data-from="${escapeHtml(ref.fromTable)}.${escapeHtml(ref.fromColumn)}" data-to="${escapeHtml(ref.toTable)}.${escapeHtml(ref.toColumn)}"
+       data-from-table="${escapeHtml(ref.fromTable)}" data-to-table="${escapeHtml(ref.toTable)}">
       <path d="${path}" class="relation-line" stroke="#64b5f6" stroke-opacity="0.6" stroke-width="2"
             marker-start="${startMarker}" marker-end="${endMarker}"/>
       <path d="${path}" stroke="transparent" stroke-width="20" fill="none" class="relation-hover-target"/>

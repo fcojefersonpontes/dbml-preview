@@ -3,6 +3,7 @@ import { ERDPreviewPanel } from './previewPanel';
 import { DBMLParser } from './parser';
 import { ERDRenderer } from './renderer';
 import * as fs from 'fs';
+import { escapeRegExp } from './core/security';
 
 export function activate(context: vscode.ExtensionContext) {
   console.log('DBML Previewer is now active!');
@@ -82,8 +83,10 @@ export function activate(context: vscode.ExtensionContext) {
       const word = document.getText(range);
       const text = document.getText();
       
-      // Check if hovering over a table name
-      const tableRegex = new RegExp(`Table\\s+(?:\\w+\\.)?${word}\\s*(?:as\\s+\\w+)?\\s*(?:\\[[^\\]]*\\])?\\s*\\{([^}]*)\\}`, 'i');
+      // Check if hovering over a table name.
+      // `word` is escaped (it feeds a RegExp) and the header-to-brace span uses a single
+      // negated class ([^{}]*) to avoid catastrophic backtracking (V-02, CWE-1333).
+      const tableRegex = new RegExp(`Table\\s+(?:\\w+\\.)?${escapeRegExp(word)}[^{}]*\\{([^}]*)\\}`, 'i');
       const tableMatch = text.match(tableRegex);
       
       if (tableMatch) {

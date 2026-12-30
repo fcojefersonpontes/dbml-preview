@@ -482,12 +482,16 @@ export class DBMLParser {
     
     const cleanContent = this.removeMultilineNotes(content);
     
-    const groupRegex = /TableGroup\s+(\w+)\s*(?:\/\/[^\n]*)?\s*(?:\[([^\]]*)\])?\s*\{([^}]*)\}/gi;
+    // Single negated class ([^{}]*) between the name and the opening brace avoids the
+    // adjacent-\s* backtracking that made the previous pattern O(n^2) / ReDoS (V-02, CWE-1333).
+    const groupRegex = /TableGroup\s+(\w+)([^{}]*)\{([^}]*)\}/gi;
     let match;
-    
+
     while ((match = groupRegex.exec(cleanContent)) !== null) {
       const groupName = match[1];
-      const options = match[2] || '';
+      const between = match[2] || '';
+      const optMatch = between.match(/\[([^\]]*)\]/);
+      const options = optMatch ? optMatch[1] : '';
       const tablesContent = match[3];
       
       let color = colorMap.get(groupName);
