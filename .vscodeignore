@@ -9,6 +9,7 @@ vsc-extension-quickstart.md
 **/*.map
 **/*.ts
 out/test/**
+.github/**
 .claude/**
 .remember/**
 docs/**
